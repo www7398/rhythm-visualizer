@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎵 节奏可视化器 | Rhythm Visualizer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a0f;
+    overflow: hidden;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    color: #fff;
+  }
+
+  #canvas-container { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  .controls {
+    position: fixed;
+    bottom: 25px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(10, 10, 20, 0.8);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    padding: 12px 22px;
+    border-radius: 50px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 96vw;
+  }
+
+  .btn {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: #fff;
+    border: none;
+    padding: 9px 18px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    white-space: nowrap;
+  }
+  .btn:hover { transform: scale(1.05); box-shadow: 0 4px 20px rgba(102,126,234,0.4); }
+  .btn:active { transform: scale(0.97); }
+  .btn.playing { background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); }
+  .btn.capture-active { background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); }
+  .btn.synth-active { background: linear-gradient(135deg, #f7971e 0%, #ffd200 100%); color: #333; }
+
+  .mode-selector {
+    display: flex; gap: 4px;
+    background: rgba(255,255,255,0.08); padding: 3px; border-radius: 18px;
+  }
+  .mode-btn {
+    background: transparent; color: rgba(255,255,255,0.6); border: none;
+    padding: 7px 11px; border-radius: 14px; font-size: 11px; cursor: pointer; transition: all 0.3s;
+  }
+  .mode-btn.active { background: rgba(255,255,255,0.15); color: #fff; }
+  .mode-btn:hover:not(.active) { color: #fff; }
+  #audio-input { display: none; }
+
+  .title-overlay {
+    position: fixed; top: 30px; left: 50%; transform: translateX(-50%); z-index: 100;
+    text-align: center; transition: opacity 1s; pointer-events: none;
+  }
+  .title-overlay h1 {
+    font-size: 1.8rem; font-weight: 300; letter-spacing: 6px;
+    text-transform: uppercase;
+    background: linear-gradient(135deg, #667eea, #764ba2, #f093fb, #f5576c);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    animation: titleGlow 3s infinite alternate;
+  }
+  @keyframes titleGlow {
+    from { filter: drop-shadow(0 0 20px rgba(102,126,234,0.3)); }
+    to   { filter: drop-shadow(0 0 40px rgba(245,87,108,0.5)); }
+  }
+  .title-overlay p { margin-top: 5px; font-size: 11px; color: rgba(255,255,255,0.28); letter-spacing: 3px; }
+
+  .hint {
+    position: fixed; top: 52%; left: 50%; transform: translate(-50%, -50%); z-index: 50;
+    text-align: center; transition: opacity 0.6s; pointer-events: none;
+  }
+  .hint .icon { font-size: 48px; animation: bounce 2s infinite; }
+  .hint .text { font-size: 15px; color: rgba(255,255,255,0.42); margin-top: 12px; letter-spacing: 1px; }
+  .hint .sub { font-size: 11px; color: rgba(255,255,255,0.22); margin-top: 10px; }
+  @keyframes bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-12px)} }
+
+  .volume-bar {
+    position: fixed; right: 20px; top: 50%; transform: translateY(-50%);
+    z-index: 100; display: flex; flex-direction: column; gap: 2px; align-items: flex-end; pointer-events: none;
+  }
+  .volume-bar .bar { width: 3px; height: 8px; background: linear-gradient(to top, #667eea, #f093fb); border-radius: 2px; opacity: 0.2; }
+
+  .status-badge {
+    position: fixed; top: 105px; left: 50%; transform: translateX(-50%); z-index: 100;
+    padding: 5px 16px; border-radius: 14px; font-size: 10px; letter-spacing: 1px;
+    pointer-events: none; opacity: 0; transition: opacity 0.4s;
+  }
+  .status-badge.show { opacity: 1; }
+  .status-badge.demo { background: rgba(247,151,30,0.2); color: #ffc94d; border: 1px solid rgba(247,151,30,0.35); }
+  .status-badge.file { background: rgba(240,147,251,0.15); color: #e0a0f0; border: 1px solid rgba(240,147,251,0.3); }
+  .status-badge.capture { background: rgba(17,153,142,0.2); color: #5ee8a9; border: 1px solid rgba(17,153,142,0.3); }
+  .status-badge.synth { background: rgba(102,126,234,0.2); color: #a0b4ff; border: 1px solid rgba(102,126,234,0.3); }
+
+  .track-info {
+    position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); z-index: 99;
+    text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.5s;
+  }
+  .track-info.show { opacity: 1; }
+  .track-info .name { font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.75); }
+  .track-info .src { font-size: 10px; color: rgba(255,255,255,0.28); margin-top: 3px; }
+
+  /* 合成器控制面板 */
+  .synth-panel {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 200;
+    background: rgba(15, 15, 25, 0.95); backdrop-filter: blur(30px);
+    border: 1px solid rgba(255,255,255,0.1); border-radius: 24px;
+    padding: 28px 36px; min-width: 320px; display: none; box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+  }
+  .synth-panel.show { display: block; animation: panelIn 0.3s ease-out; }
+  @keyframes panelIn { from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+
+  .synth-panel h2 { font-size: 18px; font-weight: 400; text-align: center; margin-bottom: 20px; color: #ffd200; letter-spacing: 2px; }
+  .synth-option {
+    display: block; width: 100%; padding: 14px 18px; margin-bottom: 10px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px; color: #ddd; font-size: 14px; cursor: pointer;
+    transition: all 0.25s; text-align: left;
+  }
+  .synth-option:hover { background: rgba(255,210,0,0.1); border-color: rgba(255,210,0,0.3); color: #ffd200; transform: translateY(-1px); }
+  .synth-option .desc { font-size: 11px; color: rgba(255,255,255,0.3); margin-top: 4px; }
+  .synth-close {
+    position: absolute; top: 12px; right: 16px; background: none; border: none;
+    color: rgba(255,255,255,0.3); font-size: 20px; cursor: pointer; line-height: 1;
+  }
+  .synth-close:hover { color: #f5576c; }
+
+  /* 遮罩 */
+  .overlay {
+    position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+    background: rgba(0,0,0,0.5); z-index: 199; display: none;
+  }
+  .overlay.show { display: block; }
+</style>
+</head>
+<body>
+
+<div class="title-overlay">
+  <h1>Rhythm Visualizer</h1>
+  <p>Music · Rhythm · Vision</p>
+</div>
+
+<div class="status-badge" id="statusBadge"></div>
+
+<div class="track-info" id="trackInfo">
+  <div class="name" id="trackName">—</div>
+  <div class="src" id="trackSrc">—</div>
+</div>
+
+<div id="canvas-container"><canvas id="visualizer"></canvas></div>
+
+<div class="volume-bar" id="volumeBar"></div>
+
+<div class="hint" id="hint">
+  <div class="icon">🎵</div>
+  <div class="text">点击下方按钮开始体验</div>
+  <div class="sub">推荐先试「🎹 合成音乐」— 无需下载，打开即听！</div>
+</div>
+
+<div class="controls" id="controls">
+  <div class="mode-selector">
+    <button class="mode-btn active" data-mode="bars">频谱柱</button>
+    <button class="mode-btn" data-mode="circle">环形波</button>
+    <button class="mode-btn" data-mode="particles">粒子场</button>
+    <button class="mode-btn" data-mode="wave">波浪线</button>
+  </div>
+  <label class="btn" for="audio-input">📁 本地文件</label>
+  <input type="file" id="audio-input" accept="audio/*">
+  <button class="btn" id="synthBtn">🎹 合成音乐</button>
+  <button class="btn" id="captureBtn">🎤 系统音频</button>
+  <button class="btn" id="playBtn">▶ 播放</button>
+</div>
+
+<audio id="audio" crossorigin="anonymous" loop></audio>
+
+<!-- 合成器面板 -->
+<div class="overlay" id="overlay"></div>
+<div class="synth-panel" id="synthPanel">
+  <button class="synth-close" id="synthClose">&times;</button>
+  <h2>🎹 合成音乐</h2>
+  <button class="synth-option" data-synth="edm">
+    <strong>⚡ 电子舞曲 (EDM)</strong>
+    <div class="desc">重低音节拍 + 合成器旋律 · 节奏感最强</div>
+  </button>
+  <button class="synth-option" data-synth="chill">
+    <strong>🌙 放松氛围 (Chill)</strong>
+    <div class="desc">柔和音调 + 空灵氛围 · 舒缓治愈</div>
+  </button>
+  <button class="synth-option" data-synth="bass">
+    <strong>🔊 重低音轰炸 (Bass Drop)</strong>
+    <div class="desc">超低频脉冲 + 震撼节奏 · 视觉最炸</div>
+  </button>
+  <button class="synth-option" data-synth="arpeggio">
+    <strong>🎹 琶音律动 (Arpeggio)</strong>
+    <div class="desc">快速琶音 + 循环旋律 · 技术感十足</div>
+  </button>
+</div>
+
+<script>
+// ========== 配置 ==========
+const CONFIG = { barCount: 128, particleCount: 180, smoothing: 0.82 };
+
+// ========== 全局状态 ==========
+let audioCtx = null;
+let analyser = null;
+let dataArray = null;
+let bufferLength = 0;
+let isPlaying = false;
+let currentMode = 'bars';
+let currentSource = null; // 'file' | 'capture' | 'synth'
+let particles = [];
+let hueBase = 260;
+let time = 0;
+
+// 音频相关
+let audioEl = document.getElementById('audio');
+let fileSourceNode = null;
+let captureStream = null;
+let captureSourceNode = null;
+
+// 合成器相关
+let synthOscillators = [];
+let synthGainNode = null;
+let synthBpm = 128;
+let synthInterval = null;
+let synthBeat = 0;
+let synthType = null;
+
+// Canvas
+const canvas = document.getElementById('visualizer');
+const ctx = canvas.getContext('2d');
+
+function resize() {
+  canvas.width = window.innerWidth * devicePixelRatio;
+  canvas.height = window.innerHeight * devicePixelRatio;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ========== 粒子系统 ==========
+class Particle {
+  constructor() { this.reset(); }
+  reset() {
+    this.x = Math.random() * innerWidth; this.y = Math.random() * innerHeight;
+    this.bx = this.x; this.by = this.y;
+    this.size = Math.random() * 3 + 1;
+    this.vx = (Math.random() - 0.5) * 2; this.vy = (Math.random() - 0.5) * 2;
+    this.hueOff = Math.random() * 60;
+  }
+  update(e) {
+    const f = e * 3;
+    this.x += this.vx * (1+f); this.y += this.vy * (1+f);
+    this.x += (this.bx-this.x)*0.02; this.y += (this.by-this.y)*0.02;
+    if(this.x<0||this.x>innerWidth||this.y<0||this.y>innerHeight) this.reset();
+  }
+  draw(h, e) {
+    const s = this.size * (1+e*4);
+    ctx.beginPath(); ctx.arc(this.x,this.y,s,0,Math.PI*2);
+    ctx.fillStyle = `hsla(${h+this.hueOff},85%,65%,${0.4+e*0.5})`; ctx.fill();
+  }
+}
+for(let i=0;i<CONFIG.particleCount;i++) particles.push(new Particle());
+
+// ========== Audio Context 初始化 ==========
+function getAudioCtx() {
+  if (!audioCtx) audioCtx = new (AudioContext || webkitAudioContext)();
+  return audioCtx;
+}
+
+function setupAnalyser() {
+  if (!analyser) {
+    const ctx = getAudioCtx();
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = CONFIG.smoothing;
+    bufferLength = analyser.frequencyBinCount;
+    dataArray = new Uint8Array(bufferLength);
+    // 连接到目标（最后统一连接）
+  }
+  return analyser;
+}
+
+function connectToOutput(node) {
+  node.connect(analyser);
+  analyser.connect(getAudioCtx().destination);
+}
+
+// ========== UI 辅助 ==========
+function showStatus(text, type) {
+  const el = document.getElementById('statusBadge');
+  el.textContent = text;
+  el.className = `status-badge show ${type}`;
+}
+function hideStatus() { document.getElementById('statusBadge').classList.remove('show'); }
+
+function showTrack(n, s) {
+  document.getElementById('trackName').textContent = n;
+  document.getElementById('trackSrc').textContent = s;
+  document.getElementById('trackInfo').classList.add('show');
+}
+function hideTrack() { document.getElementById('trackInfo').classList.remove('show'); }
+
+function hideHint() {
+  const h = document.getElementById('hint');
+  h.style.opacity = '0';
+  setTimeout(() => h.style.display = 'none', 700);
+}
+
+function setPlayState(play, extraClass = '') {
+  isPlaying = play;
+  const btn = document.getElementById('playBtn');
+  if (play) {
+    btn.innerHTML = currentSource === 'capture' ? '⏹ 停止' : '⏸ 暂停';
+    btn.classList.add('playing', ...extraClass.split(' '));
+  } else {
+    btn.innerHTML = '▶ 播放';
+    btn.classList.remove('playing', 'capture-active', 'synth-active');
+  }
+}
+
+// ========== 🎹 合成器引擎 ==========
+const SCALES = {
+  // C 小调五声音阶
+  minorPentatonic: [261.63, 293.66, 311.13, 349.23, 392.00, 440.00, 466.16, 523.25, 587.33, 622.25],
+  // C 自然大调
+  major: [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25, 587.33, 659.25],
+};
+
+const SYNTH_PRESETS = {
+  edm: {
+    name: '⚡ 电子舞曲',
+    bpm: 130,
+    pattern: [
+      { t: 0,   type: 'kick', vol: 1.0 },
+      { t: 0,   type: 'bass', note: 0, vol: 0.7 },
+      { t: 0.5, type: 'hihat', vol: 0.3 },
+      { t: 1,   type: 'kick', vol: 0.8 },
+      { t: 1,   type: 'bass', note: 3, vol: 0.6 },
+      { t: 1.5, type: 'clap', vol: 0.5 },
+      { t: 2,   type: 'kick', vol: 1.0 },
+      { t: 2,   type: 'lead', note: 5, vol: 0.45 },
+      { t: 2.5, type: 'hihat', vol: 0.3 },
+      { t: 3,   type: 'kick', vol: 0.6 },
+      { t: 3,   type: 'bass', note: 0, vol: 0.65 },
+      { t: 3.5, type: 'clap', vol: 0.5 },
+    ]
+  },
+  chill: {
+    name: '🌙 放松氛围',
+    bpm: 80,
+    pattern: [
+      { t: 0,   type: 'pad', note: 0, vol: 0.4 },
+      { t: 1.5, type: 'pad', note: 2, vol: 0.35 },
+      { t: 3,   type: 'pad', note: 4, vol: 0.38 },
+      { t: 4.5, type: 'pad', note: 2, vol: 0.33 },
+      { t: 0,   type: 'softkick', vol: 0.25 },
+      { t: 2,   type: 'softkick', vol: 0.2 },
+      { t: 4,   type: 'softkick', vol: 0.22 },
+      { t: 6,   type: 'softkick', vol: 0.18 },
+    ]
+  },
+  bass: {
+    name: '🔊 重低音轰炸',
+    bpm: 140,
+    pattern: [
+      { t: 0,   type: 'subkick', vol: 1.0 },
+      { t: 0,   type: 'subbass', note: 0, vol: 1.0 },
+      { t: 0.5, type: 'hihat', vol: 0.2 },
+      { t: 1,   type: 'subkick', vol: 0.85 },
+      { t: 1,   type: 'subbass', note: 0, vol: 0.9 },
+      { t: 1.5, type: 'clap', vol: 0.4 },
+      { t: 2,   type: 'subkick', vol: 1.0 },
+      { t: 2,   type: 'subbass', note: 0, vol: 0.95 },
+      { t: 2.5, type: 'hihat', vol: 0.2 },
+      { t: 3,   type: 'subkick', vol: 0.7 },
+      { t: 3,   type: 'subbass', note: 0, vol: 0.85 },
+      { t: 3.5, type: 'clap', vol: 0.4 },
+    ]
+  },
+  arpeggio: {
+    name: '🎹 琶音律动',
+    bpm: 140,
+    pattern: [
+      { t: 0,     type: 'arp', note: 0, vol: 0.5 },
+      { t: 0.25,  type: 'arp', note: 2, vol: 0.45 },
+      { t: 0.5,   type: 'arp', note: 4, vol: 0.42 },
+      { t: 0.75,  type: 'arp', note: 5, vol: 0.4 },
+      { t: 1,     type: 'arp', note: 7, vol: 0.38 },
+      { t: 1.25,  type: 'arp', note: 5, vol: 0.36 },
+      { t: 1.5,   type: 'arp', note: 4, vol: 0.35 },
+      { t: 1.75,  type: 'arp', note: 2, vol: 0.34 },
+      { t: 0,     type: 'kick', vol: 0.5 },
+      { t: 2,     type: 'kick', vol: 0.5 },
+      { t: 0.5,   type: 'hihat', vol: 0.15 },
+      { t: 1,     type: 'hihat', vol: 0.15 },
+      { t: 1.5,   type: 'hihat', vol: 0.15 },
+      { t: 2,     type: 'hihat', vol: 0.15 },
+      { t: 2.5,   type: 'hihat', vol: 0.15 },
+      { t: 3,     type: 'hihat', vol: 0.15 },
+      { t: 3.5,   type: 'hihat', vol: 0.15 },
+    ]
+  }
+};
+
+function playSynthSound(type, noteIdx, volume) {
+  const ctx = getAudioCtx();
+  const now = ctx.currentTime;
+  const scale = SCALES.minorPentatonic;
+  const freq = typeof noteIdx === 'number' ? (scale[noteIdx % scale.length] || 220) : 0;
+
+  switch(type) {
+    case 'kick': {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(30, now + 0.15);
+      gain.gain.setValueAtTime(volume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.connect(gain).connect(synthGainNode);
+      osc.start(now); osc.stop(now + 0.3);
+      break;
+    }
+    case 'softkick': {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(80, now);
+      osc.frequency.exponentialRampToValueAtTime(30, now + 0.2);
+      gain.gain.setValueAtTime(volume * 0.5, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      osc.connect(gain).connect(synthGainNode);
+      osc.start(now); osc.stop(now + 0.35);
+      break;
+    }
+    case 'subkick': {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(120, now);
+      osc.frequency.exponentialRampToValueAtTime(20, now + 0.3);
+      gain.gain.setValueAtTime(volume * 1.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc.connect(gain).connect(synthGainNode);
+      osc.start(now); osc.stop(now + 0.45);
+      break;
+    }
+    case 'bass':
+    case 'subbass': {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type === 'subbass' ? 'sine' : 'sawtooth';
+      osc.frequency.value = freq / 2;
+      gain.gain.setValueAtTime(volume * 0.6, now);
+      gain.gain.setTargetAtTime(0.001, now + 0.08, 0.08);
+      osc.connect(gain).connect(synthGainNode);
+      osc.start(now); osc.stop(now + 0.25);
+      break;
+    }
+    case 'lead':
+    case 'arp': {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type === 'lead' ? 'square' : 'triangle';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(volume * 0.35, now);
+      gain.gain.setTargetAtTime(0.001, now + 0.06, 0.06);
+      osc.connect(gain).connect(synthGainNode);
+      osc.start(now); osc.stop(now + 0.2);
+      break;
+    }
+    case 'pad': {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const filt = ctx.createBiquadFilter();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      filt.type = 'lowpass';
+      filt.frequency.value = 800;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(volume * 0.3, now + 0.1);
+      gain.gain.setTargetAtTime(0.001, now + 1.2, 0.3);
+      osc.connect(filt).connect(gain).connect(synthGainNode);
+      osc.start(now); osc.stop(now + 2);
+      break;
+    }
+    case 'hihat': {
+      const bufferSize = ctx.sampleRate * 0.03;
+      const buf = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.15));
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      const filt = ctx.createBiquadFilter();
+      src.buffer = buf;
+      filt.type = 'highpass';
+      filt.frequency.value = 8000;
+      gain.gain.value = volume * 0.4;
+      src.connect(filt).connect(gain).connect(synthGainNode);
+      src.start(now);
+      break;
+    }
+    case 'clap': {
+      const bufferSize = ctx.sampleRate * 0.08;
+      const buf = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.08));
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      const filt = ctx.createBiquadFilter();
+      src.buffer = buf;
+      filt.type = 'bandpass';
+      filt.frequency.value = 2500;
+      filt.Q.value = 2;
+      gain.gain.setValueAtTime(volume * 0.5, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      src.connect(filt).connect(gain).connect(synthGainNode);
+      src.start(now);
+      break;
+    }
+  }
+}
+
+function startSynth(presetKey) {
+  stopSynth();
+  const preset = SYNTH_PRESETS[presetKey];
+  if (!preset) return;
+
+  const ctx = getAudioCtx();
+  if (ctx.state === 'suspended') ctx.resume();
+
+  setupAnalyser();
+
+  // 创建合成器主增益节点
+  synthGainNode = ctx.createGain();
+  connectToOutput(synthGainNode);
+
+  synthType = presetKey;
+  synthBpm = preset.bpm;
+  synthBeat = 0;
+  currentSource = 'synth';
+
+  showStatus(`🎹 ${preset.name}`, 'synth');
+  showTrack(preset.name, `Web Audio API 合成 · ${preset.bpm} BPM`);
+  hideHint();
+
+  const beatDur = 60 / synthBpm; // 一拍时长（秒）
+  let totalBeats = 0;
+
+  // 计算模式总长度
+  const maxT = Math.max(...preset.pattern.map(e => e.t)) + 1;
+  const totalPatternBeats = maxT;
+
+  function tick() {
+    if (!isPlaying || currentSource !== 'synth') return;
+
+    const beatInPattern = synthBeat % totalPatternBeats;
+
+    preset.pattern.forEach(ev => {
+      if (ev.t === beatInPattern) {
+        playSynthSound(ev.type, ev.note, ev.vol);
+      }
+    });
+
+    synthBeat++;
+    totalBeats++;
+  }
+
+  // 用精确的定时方式
+  let nextTickTime = ctx.currentTime + 0.02;
+  function scheduler() {
+    while (nextTickTime < ctx.currentTime + 0.05) {
+      tick();
+      nextTickTime += beatDur;
+    }
+    if (isPlaying && currentSource === 'synth') {
+      synthInterval = setTimeout(scheduler, 20);
+    }
+  }
+
+  setPlayState(true, 'synth-active');
+  scheduler();
+}
+
+function stopSynth() {
+  if (synthInterval) { clearTimeout(synthInterval); synthInterval = null; }
+  if (synthGainNode) {
+    try { synthGainNode.disconnect(); } catch(e) {}
+    synthGainNode = null;
+  }
+  synthBeat = 0;
+  synthType = null;
+}
+
+// ========== 📁 本地文件 ==========
+document.getElementById('audio-input').addEventListener('change', function(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  stopAllSources();
+  setupAnalyser();
+  const url = URL.createObjectURL(file);
+  audioEl.src = url;
+  audioEl.load();
+
+  if (!fileSourceNode) {
+    fileSourceNode = getAudioCtx().createMediaElementSource(audioEl);
+    connectToOutput(fileSourceNode);
+  }
+  currentSource = 'file';
+
+  showStatus('📁 本地文件', 'file');
+  showTrack(file.name, '本地文件');
+  hideHint();
+  buildVolumeBar();
+});
+
+// ========== 🎤 系统捕获 ==========
+document.getElementById('captureBtn').addEventListener('click', async function() {
+  if (isPlaying && currentSource !== 'capture') {
+    if (currentSource === 'synth') stopSynth();
+    else if (audioEl) audioEl.pause();
+    setPlayState(false);
+  }
+
+  try {
+    captureStream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+
+    const audioTracks = captureStream.getAudioTracks();
+    if (audioTracks.length === 0) {
+      alert('未检测到系统音频。\n\n请在弹窗中勾选「包含音频」选项！');
+      captureStream.getTracks().forEach(t => t.stop());
+      captureStream = null;
+      return;
+    }
+
+    stopAllSources();
+    setupAnalyser();
+    captureSourceNode = getAudioCtx().createMediaStreamSource(captureStream);
+    connectToOutput(captureSourceNode);
+    currentSource = 'capture';
+
+    showStatus('🎤 系统音频已连接', 'capture');
+    showTrack('系统音频流', '实时捕获');
+    hideHint();
+    buildVolumeBar();
+
+    isPlaying = true;
+    setPlayState(true, 'capture-active');
+
+    captureStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      stopCapture();
+    });
+  } catch(err) {
+    if (err.name !== 'NotAllowedError') alert('无法捕获。请使用 Chrome/Edge 并允许权限。');
+  }
+});
+
+function stopCapture() {
+  if (captureSourceNode) try { captureSourceNode.disconnect(); } catch(e){} captureSourceNode = null;
+  if (captureStream) { captureStream.getTracks().forEach(t => t.stop()); captureStream = null; }
+}
+
+function stopAllSources() {
+  stopSynth();
+  stopCapture();
+}
+
+// ========== 合成器面板 UI ==========
+const synthBtn = document.getElementById('synthBtn');
+const synthPanel = document.getElementById('synthPanel');
+const overlay = document.getElementById('overlay');
+
+synthBtn.addEventListener('click', () => {
+  synthPanel.classList.add('show');
+  overlay.classList.add('show');
+});
+
+document.getElementById('synthClose').addEventListener('click', closeSynthPanel);
+overlay.addEventListener('click', closeSynthPanel);
+
+function closeSynthPanel() {
+  synthPanel.classList.remove('show');
+  overlay.classList.remove('show');
+}
+
+document.querySelectorAll('.synth-option').forEach(btn => {
+  btn.addEventListener('click', async function() {
+    const preset = this.dataset.synth;
+    closeSynthPanel();
+    startSynth(preset);
+  });
+});
+
+// ========== 播放/暂停按钮 ==========
+document.getElementById('playBtn').addEventListener('click', async function() {
+  const ctx = getAudioCtx();
+  if (ctx.state === 'suspended') await ctx.resume();
+
+  if (currentSource === 'capture') {
+    stopCapture();
+    dataArray = null;
+    setPlayState(false);
+    hideStatus(); hideTrack();
+    return;
+  }
+
+  if (currentSource === 'synth') {
+    if (isPlaying) { stopSynth(); setPlayState(false); }
+    else startSynth(synthType);
+    return;
+  }
+
+  if (!audioEl || !audioEl.src) {
+    // 自动打开合成器面板
+    synthPanel.classList.add('show');
+    overlay.classList.add('show');
+    return;
+  }
+
+  if (isPlaying) {
+    audioEl.pause();
+    setPlayState(false);
+  } else {
+    audioEl.play();
+    setPlayState(true);
+  }
+});
+
+// ========== 模式切换 ==========
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', function() {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    this.classList.add('active');
+    currentMode = this.dataset.mode;
+  });
+});
+
+// ========== 音量条 ==========
+function buildVolumeBar() {
+  const c = document.getElementById('volumeBar'); c.innerHTML = '';
+  for (let i=0;i<24;i++) { const b=document.createElement('div'); b.className='bar'; c.appendChild(b); }
+}
+buildVolumeBar();
+
+function updateVolumeBar(avgE) {
+  document.querySelectorAll('.volume-bar .bar').forEach((bar,i) => {
+    bar.style.height = avgE > (i/24) ? (8+Math.random()*avgE*28)+'px' : '4px';
+    bar.style.opacity = avgE > (i/24) ? 0.8+avgE*0.2 : 0.12;
+  });
+}
+
+// ========== 渲染函数 ==========
+function drawBars(avgE) {
+  const bw = (innerWidth / CONFIG.barCount) * 0.68;
+  const gap = (innerWidth / CONFIG.barCount) * 0.32;
+  for (let i = 0; i < CONFIG.barCount; i++) {
+    const v = dataArray?.[i] ?? 0;
+    const pct = v / 255;
+    const bh = pct * innerHeight * 0.78;
+    const x = i * (bw + gap) + gap / 2;
+    const y = innerHeight - bh;
+    const hue = (hueBase + (i/CONFIG.barCount)*180 + time*20) % 360;
+
+    ctx.shadowColor = `hsla(${hue},100%,60%,${0.5+avgE})`;
+    ctx.shadowBlur = avgE * 28;
+
+    const grad = ctx.createLinearGradient(x,y+bh,x,y);
+    grad.addColorStop(0, `hsla(${hue},90%,45%,0.9)`);
+    grad.addColorStop(0.5, `hsla(${(hue+30)%360},95%,60%,0.9)`);
+    grad.addColorStop(1, `hsla(${(hue+60)%360},100%,70%,0.9)`);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(x, y, bw, bh, [bw/2,bw/2,0,0]);
+    ctx.fill();
+
+    ctx.beginPath(); ctx.arc(x+bw/2, y, bw/2+2, 0, Math.PI*2);
+    ctx.fillStyle = `hsla(${(hue+60)%360},100%,80%,1)`; ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  // 反射
+  ctx.globalAlpha = 0.06;
+  ctx.save(); ctx.translate(0, innerHeight); ctx.scale(1,-0.28);
+  for (let i = 0; i < CONFIG.barCount; i++) {
+    const v = dataArray?.[i] ?? 0;
+    const bh = v/255 * innerHeight * 0.78;
+    const bw = (innerWidth/CONFIG.barCount)*0.68;
+    const gap = (innerWidth/CONFIG.barCount)*0.32;
+    const x = i*(bw+gap)+gap/2; const y = innerHeight-bh;
+    ctx.fillStyle = `hsl(${(hueBase+(i/CONFIG.barCount)*180+time*20)%360},80%,55%)`;
+    ctx.fillRect(x, y, bw, bh);
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+
+function drawCircle(avgE) {
+  const cx = innerWidth/2, cy = innerHeight/2;
+  const baseR = Math.min(innerWidth, innerHeight) * 0.25;
+  const maxR = baseR * 2.5;
+  for (let ring = 0; ring < 3; ring++) {
+    const rr = baseR + ring * 40;
+    const pts = CONFIG.barCount;
+    const step = Math.PI*2 / pts;
+    ctx.beginPath();
+    for (let i = 0; i <= pts; i++) {
+      const di = Math.floor(i*bufferLength/pts) % bufferLength;
+      const v = (dataArray?.[di]??0)/255;
+      const r = rr + v*maxR*(0.5-ring*0.1)+avgE*30;
+      const a = i*step - Math.PI/2 + time*(ring===0?0.5:ring*0.2);
+      if(i===0) ctx.moveTo(cx+Math.cos(a)*r,cy+Math.sin(a)*r);
+      else ctx.lineTo(cx+Math.cos(a)*r,cy+Math.sin(a)*r);
+    }
+    ctx.closePath();
+    const hue = (hueBase+ring*40+time*30)%360;
+    ctx.strokeStyle=`hsla(${hue},90%,65%,${0.6-ring*0.15})`;
+    ctx.lineWidth=3-ring*0.5;
+    ctx.shadowColor=`hsla(${hue},100%,60%,${0.3+avgE*0.5})`;
+    ctx.shadowBlur=avgE*22; ctx.stroke();
+    ctx.fillStyle=`hsla(${hue},70%,50%,${0.03+avgE*0.05})`; ctx.fill();
+  }
+  ctx.shadowBlur=0;
+  const pr = baseR*0.3*(1+avgE*0.8);
+  const g = ctx.createRadialGradient(cx,cy,0,cx,cy,pr);
+  g.addColorStop(0,`hsla(${(hueBase+60)%360},100%,80%,${0.4+avgE*0.4})`);
+  g.addColorStop(0.7,`hsla(${hueBase},90%,55%,${0.1+avgE*0.15})`);
+  g.addColorStop(1,'transparent');
+  ctx.beginPath(); ctx.arc(cx,cy,pr,0,Math.PI*2); ctx.fillStyle=g; ctx.fill();
+}
+
+function drawParticles(avgE) {
+  const step = Math.floor(bufferLength / CONFIG.particleCount);
+  particles.forEach((p, i) => {
+    const idx = (i*step)%bufferLength;
+    const e = ((dataArray?.[idx]??0)/255)*avgE*2;
+    p.update(e); p.draw(hueBase+time*15,e);
+  });
+  if (avgE > 0.25) {
+    ctx.strokeStyle = `hsla(${hueBase+time*20},80%,60%,${avgE*0.08})`;
+    ctx.lineWidth=0.5;
+    for(let i=0;i<particles.length;i++)
+      for(let j=i+1;j<particles.length;j++){
+        const dx=particles[i].x-particles[j].x, dy=particles[i].y-particles[j].y;
+        if(dx*dx+dy*dy<9000){ctx.beginPath();ctx.moveTo(particles[i].x,particles[i].y);ctx.lineTo(particles[j].x,particles[j].y);ctx.stroke();}
+      }
+  }
+}
+
+function drawWave(avgE) {
+  for (let layer=0;layer<4;layer++){
+    ctx.beginPath();
+    const amp=(75+layer*28)*(1+avgE*2), freq=0.003+layer*0.001;
+    const yOff=innerHeight/2+(layer-1.5)*60;
+    const phase=time*(2-layer*0.3)+layer*0.8;
+    for (let x=0;x<=innerWidth;x+=2){
+      const di=Math.floor((x/innerWidth)*bufferLength)%bufferLength;
+      const av=(dataArray?.[di]??0)/255;
+      const wy=yOff+Math.sin(x*freq+phase)*amp*(0.5+av)+Math.sin(x*freq*2.3+phase*1.5)*amp*0.3*av;
+      x===0?ctx.moveTo(x,wy):ctx.lineTo(x,wy);
+    }
+    const hue=(hueBase+layer*35+time*25)%360;
+    ctx.strokeStyle=`hsla(${hue},85%,62%,${0.7-layer*0.12})`;
+    ctx.lineWidth=3-layer*0.4;
+    ctx.shadowColor=`hsla(${hue},100%,65%,${0.3+avgE*0.4})`;
+    ctx.shadowBlur=avgE*18; ctx.stroke();
+  }
+  ctx.shadowBlur=0;
+}
+
+// ========== 主循环 ==========
+function render() {
+  time += 0.016;
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  ctx.fillStyle = 'rgba(10,10,15,0.16)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  let avgE = 0;
+  const active = isPlaying || currentSource === 'capture';
+
+  if (analyser && dataArray && active) {
+    analyser.getByteFrequencyData(dataArray);
+    let sum = 0;
+    for (let i = 0; i < bufferLength; i++) sum += dataArray[i];
+    avgE = sum / bufferLength / 255;
+    hueBase = currentSource === 'capture'
+      ? 160 + avgE*60 + Math.sin(time*0.5)*20
+      : 250 + avgE*60 + Math.sin(time*0.5)*20;
+  }
+
+  if (active && analyser) {
+    const bgG = ctx.createRadialGradient(innerWidth/2,innerHeight/2,0,innerWidth/2,innerHeight/2,innerWidth*0.6);
+    bgG.addColorStop(0,`hsla(${hueBase},70%,40%,${0.04+avgE*0.06})`);
+    bgG.addColorStop(1,'transparent');
+    ctx.fillStyle=bgG; ctx.fillRect(0,0,innerWidth,innerHeight);
+  }
+
+  switch(currentMode) {
+    case 'bars': drawBars(avgE); break;
+    case 'circle': drawCircle(avgE); break;
+    case 'particles': drawParticles(avgE); break;
+    case 'wave': drawWave(avgE); break;
+  }
+
+  if (active) updateVolumeBar(avgE);
+  requestAnimationFrame(render);
+}
+
+render();
+
+// ========== 快捷键 ==========
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); document.getElementById('playBtn').click(); }
+});
+</script>
+
+</body>
+</html>
